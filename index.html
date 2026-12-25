@@ -392,7 +392,7 @@
     <div class="upload-box admin-only" id="uploadBox">
         <p>Selecciona tu archivo <strong>biblioteca.csv</strong> para comenzar (en Chrome o Edge podrás guardar los cambios directamente sobre el archivo):</p>
         <button class="btn btn-primary" onclick="openFileWithPicker()">📂 Seleccionar biblioteca.csv</button>
-        <input type="file" id="fallbackFileInput" accept=".csv" style="display:none;">
+        <input type="file" id="fallbackFileInput" accept=".csv,.tsv,.txt" style="display:none;">
     </div>
 
     <div class="controls">
@@ -502,8 +502,7 @@
     // 1. Al iniciar: cargar biblioteca.csv (si está en web) o memoria local
     window.addEventListener('DOMContentLoaded', () => {
         if (!isLocalFile) {
-            // En hosting web: siempre carga la versión oficial de biblioteca.csv del servidor
-            fetch('biblioteca.csv?v=' + Date.now()) // Evita caché vieja al actualizar
+            fetch('biblioteca.csv?v=' + Date.now())
                 .then(response => {
                     if (!response.ok) throw new Error("No se encontró biblioteca.csv");
                     return response.arrayBuffer();
@@ -516,7 +515,6 @@
                     document.getElementById('statsText').textContent = 'No se pudo cargar el catálogo.';
                 });
         } else {
-            // En PC local: revisar si hay cambios pendientes en caché
             const saved = localStorage.getItem(STORAGE_KEY);
             if (saved) {
                 allBooks = JSON.parse(saved);
@@ -534,7 +532,7 @@
         if ('showOpenFilePicker' in window) {
             try {
                 const [handle] = await window.showOpenFilePicker({
-                    types: [{ description: 'Archivos CSV', accept: { 'text/csv': ['.csv'] } }],
+                    types: [{ description: 'Archivos CSV / Texto', accept: { 'text/csv': ['.csv'], 'text/plain': ['.tsv', '.txt'] } }],
                     multiple: false
                 });
                 fileHandle = handle;
@@ -577,8 +575,17 @@
         const lines = csvText.split(/\r?\n/).filter(line => line.trim() !== '');
         if (lines.length < 2) return;
 
-        csvSeparator = lines[0].includes(';') ? ';' : ',';
-        const headers = parseCSVLine(lines[0], csvSeparator).map(h => h.trim());
+        // Detecta automáticamente tabulaciones (\t), punto y coma (;) o comas (,)
+        const firstLine = lines[0];
+        if (firstLine.includes('\t')) {
+            csvSeparator = '\t';
+        } else if (firstLine.includes(';')) {
+            csvSeparator = ';';
+        } else {
+            csvSeparator = ',';
+        }
+
+        const headers = parseCSVLine(firstLine, csvSeparator).map(h => h.replace(/^\uFEFF/, '').trim());
 
         allBooks = [];
         for (let i = 1; i < lines.length; i++) {
@@ -630,18 +637,20 @@
 
     function generateCSVString() {
         const headers = ['Título', 'Autor', 'Año Obra', 'Año Edición', 'Editorial', 'Colección', 'Volumen', 'Traductor', 'ISBN'];
+        // Guarda siempre con punto y coma (;) para máxima compatibilidad con Excel en español
+        const outSep = ';';
         const escapeCell = (val) => {
             const str = (val || '').toString();
-            if (str.includes(csvSeparator) || str.includes('"') || str.includes('\n')) {
+            if (str.includes(outSep) || str.includes('"') || str.includes('\n')) {
                 return `"${str.replace(/"/g, '""')}"`;
             }
             return str;
         };
 
-        const rows = [headers.join(csvSeparator)];
+        const rows = [headers.join(outSep)];
         allBooks.forEach(book => {
             const row = headers.map(h => escapeCell(book[h]));
-            rows.push(row.join(csvSeparator));
+            rows.push(row.join(outSep));
         });
 
         return '\uFEFF' + rows.join('\r\n');
